@@ -1,5 +1,5 @@
 /**
- * FB & YT 智能营销助手 - YouTube Studio 集中回复引擎 (v1.7.0)
+ * FB & YT 私信留言助手 - YouTube Studio 集中回复引擎 (v1.8.0)
  * 适用页面: https://studio.youtube.com/*
  * 核心能力:
  *   1. 全面兼容 YouTube Studio 英文 (English)、简体中文、繁体中文 三语界面
@@ -193,10 +193,14 @@
       const unrespondedKeywords = [
         "haven't responded",
         "i haven't responded",
+        "not responded",
+        "unresponded",
         "尚未回复",
         "我尚未回复",
+        "未回复",
         "尚未回覆",
-        "我尚未回覆"
+        "我尚未回覆",
+        "未回覆"
       ];
 
       for (const chip of chips) {
@@ -637,6 +641,19 @@
       }
 
       const rules = await StorageUtil.getRules();
+      const ytRules = rules.filter(r => {
+        const p = r.platform || 'facebook';
+        return (p === 'youtube' || p === 'all') && Array.isArray(r.keywords) && r.keywords.length > 0 && Array.isArray(r.dmTemplates) && r.dmTemplates.length > 0;
+      });
+      if (ytRules.length === 0) {
+        const waitSec = Math.max(5, settings.ytIdleRefreshSeconds || 20);
+        await StorageUtil.saveSettings({
+          ytStatusMessage: "⚠️ 未找到适用 YouTube 的规则！请打开控制台把规则的「适用平台」设为【仅 YouTube】或【全平台通用】。"
+        });
+        isProcessingLoop = false;
+        scheduleNextPollOrReload(waitSec, false);
+        return;
+      }
       const processedComments = await StorageUtil.getYtProcessedComments();
       const userHistory = await StorageUtil.getYtUserHistory();
       const cooldownHours = settings.ytCooldownHours !== undefined ? settings.ytCooldownHours : 24;
@@ -797,7 +814,7 @@
             parsed.commentTime || "刚刚",
             ""
           ];
-          chrome.runtime.sendMessage({ action: "SYNC_GOOGLE_SHEETS", payload: rowData }, () => {
+          chrome.runtime.sendMessage({ action: "SYNC_GOOGLE_SHEETS", platform: "youtube", payload: rowData }, () => {
             if (chrome.runtime.lastError) { /* ignore */ }
           });
         } catch (e) { /* ignore */ }

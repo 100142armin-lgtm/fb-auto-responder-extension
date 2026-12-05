@@ -1,5 +1,5 @@
 /**
- * FB 智能私信大师 - Comments Manager Content Script (v1.4.0)
+ * FB & YT 私信留言助手 - Facebook 评论管理工具引擎 (v1.8.0)
  * 专为 Facebook 专业面板【评论管理工具】打造的集中式极速私信引擎
  * 页面地址: https://www.facebook.com/professional_dashboard/engagement/comments_manager/
  *
@@ -427,7 +427,7 @@
         parsed.pageId || ""
       ];
 
-      chrome.runtime.sendMessage({ action: "SYNC_GOOGLE_SHEETS", payload: rowData }, () => {
+      chrome.runtime.sendMessage({ action: "SYNC_GOOGLE_SHEETS", platform: "facebook", payload: rowData }, () => {
         if (chrome.runtime.lastError) { /* ignore */ }
       });
     } catch (e) {

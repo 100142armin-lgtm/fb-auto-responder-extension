@@ -707,7 +707,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     reader.readAsText(file);
   });
 
-  // ==================== TAB: 谷歌表格同步 ====================
+  // ==================== TAB: 谷歌表格同步 (OAuth 2.0 + Sheets API v4) ====================
   const btnOpenAddSheetModal = document.getElementById('btnOpenAddSheetModal');
   const sheetModal = document.getElementById('sheetModal');
   const btnSheetModalClose = document.getElementById('btnSheetModalClose');
@@ -717,7 +717,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const sheetConfigId = document.getElementById('sheetConfigId');
   const sheetConfigName = document.getElementById('sheetConfigName');
   const sheetConfigDocUrl = document.getElementById('sheetConfigDocUrl');
-  const sheetConfigUrl = document.getElementById('sheetConfigUrl');
+  const sheetConfigPlatform = document.getElementById('sheetConfigPlatform');
   const sheetConfigTabName = document.getElementById('sheetConfigTabName');
   const sheetConfigEnabled = document.getElementById('sheetConfigEnabled');
   const sheetsListContainer = document.getElementById('sheetsListContainer');
@@ -725,10 +725,44 @@ document.addEventListener('DOMContentLoaded', async () => {
   const guideHeader = document.getElementById('guideHeader');
   const guideContent = document.getElementById('guideContent');
   const guideArrow = document.getElementById('guideArrow');
-  const btnCopyGasCode = document.getElementById('btnCopyGasCode');
-  const gasCodeBlock = document.getElementById('gasCodeBlock');
 
-  // 折叠教程
+  // Google OAuth 授权区域元素
+  const googleAuthBadge = document.getElementById('googleAuthBadge');
+  const googleCredStatusText = document.getElementById('googleCredStatusText');
+  const googleAccountInfoText = document.getElementById('googleAccountInfoText');
+  const fileImportGoogleAuth = document.getElementById('fileImportGoogleAuth');
+  const btnImportGoogleAuth = document.getElementById('btnImportGoogleAuth');
+  const btnClearGoogleCred = document.getElementById('btnClearGoogleCred');
+  const btnGoogleOAuthLogin = document.getElementById('btnGoogleOAuthLogin');
+  const btnCopyGoogleAuthLink = document.getElementById('btnCopyGoogleAuthLink');
+  const manualOAuthBox = document.getElementById('manualOAuthBox');
+  const inputManualCallbackUrl = document.getElementById('inputManualCallbackUrl');
+  const btnSubmitManualCallback = document.getElementById('btnSubmitManualCallback');
+  const btnGoogleOAuthLogout = document.getElementById('btnGoogleOAuthLogout');
+  const oauthRedirectUriDisplay = document.getElementById('oauthRedirectUriDisplay');
+  const btnCopyRedirectUri = document.getElementById('btnCopyRedirectUri');
+
+  // 展示固定的 Chrome 扩展 OAuth 回调地址
+  const fixedRedirectUri = (chrome.identity && chrome.identity.getRedirectURL)
+    ? chrome.identity.getRedirectURL()
+    : `https://${chrome.runtime.id}.chromiumapp.org/`;
+  if (oauthRedirectUriDisplay) {
+    oauthRedirectUriDisplay.textContent = fixedRedirectUri;
+  }
+
+  if (btnCopyRedirectUri) {
+    btnCopyRedirectUri.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(fixedRedirectUri);
+        btnCopyRedirectUri.textContent = "✓ 已复制回调地址!";
+        setTimeout(() => { btnCopyRedirectUri.textContent = "📋 复制回调地址"; }, 2000);
+      } catch (e) {
+        alert("请手动复制回调地址：\n" + fixedRedirectUri);
+      }
+    });
+  }
+
+  // 折叠管理员配置指引
   if (guideHeader) {
     guideHeader.addEventListener('click', () => {
       const isVisible = guideContent.style.display === 'block';
@@ -737,26 +771,434 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // 复制 GAS 代码
-  if (btnCopyGasCode && gasCodeBlock) {
-    btnCopyGasCode.addEventListener('click', () => {
-      const codeText = gasCodeBlock.innerText;
-      navigator.clipboard.writeText(codeText).then(() => {
-        btnCopyGasCode.textContent = "✓ 已复制到剪贴板！";
-        setTimeout(() => {
-          btnCopyGasCode.textContent = "📋 一键复制脚本代码";
-        }, 2500);
-      });
+  async function renderGoogleAuthStatus() {
+    const auth = await StorageUtil.getGoogleAuth();
+    const hasCred = !!auth.clientId;
+    const isAuthorized = !!(auth.accessToken || auth.refreshToken);
+
+    if (hasCred) {
+      const maskedId = auth.clientId.length > 22
+        ? auth.clientId.slice(0, 14) + "..." + auth.clientId.slice(-10)
+        : auth.clientId;
+      const projTag = auth.projectId ? `项目: ${auth.projectId} | ` : "";
+      if (googleCredStatusText) {
+        googleCredStatusText.textContent = `✅ 已导入授权凭据 (${projTag}Client ID: ${maskedId})`;
+        googleCredStatusText.style.color = '#6ee7b7';
+      }
+      if (btnClearGoogleCred) btnClearGoogleCred.style.display = 'inline-flex';
+    } else {
+      if (googleCredStatusText) {
+        googleCredStatusText.textContent = "支持 Google Cloud 下载的 Web 应用 / 桌面应用 OAuth 凭据 JSON（仅保存在本地浏览器）";
+        googleCredStatusText.style.color = '';
+      }
+      if (btnClearGoogleCred) btnClearGoogleCred.style.display = 'none';
+    }
+
+    if (isAuthorized) {
+      if (googleAuthBadge) {
+        googleAuthBadge.className = 'sheet-status-badge active';
+        googleAuthBadge.textContent = auth.email ? `🟢 已授权 (${auth.email})` : '🟢 已授权登录';
+      }
+      if (googleAccountInfoText) {
+        googleAccountInfoText.textContent = auth.email
+          ? `当前绑定账号：${auth.email}（Token 自动续期，下方所有启用表格将直接写入）`
+          : "已成功获取 Google 表格写入权限，下方启用表格将自动同步！";
+        googleAccountInfoText.style.color = '#6ee7b7';
+      }
+      if (btnGoogleOAuthLogin) btnGoogleOAuthLogin.textContent = "🔄 切换 / 重新授权账号";
+      if (btnGoogleOAuthLogout) btnGoogleOAuthLogout.style.display = 'inline-flex';
+    } else {
+      if (googleAuthBadge) {
+        googleAuthBadge.className = 'sheet-status-badge inactive';
+        googleAuthBadge.textContent = hasCred ? '🟡 待登录授权' : '⚪ 尚未导入凭据';
+      }
+      if (googleAccountInfoText) {
+        googleAccountInfoText.textContent = hasCred
+          ? "凭据已就绪！点击右侧按钮弹出 Google 官方授权页，点选你的谷歌账户并允许即可"
+          : "请先完成第 ① 步导入授权文件，再点击授权登录你的谷歌账户";
+        googleAccountInfoText.style.color = '';
+      }
+      if (btnGoogleOAuthLogin) btnGoogleOAuthLogin.textContent = "🔑 本浏览器直接授权";
+      if (btnGoogleOAuthLogout) btnGoogleOAuthLogout.style.display = 'none';
+    }
+  }
+
+  // 步骤 1：导入 Google OAuth 授权文件 (.json)
+  if (btnImportGoogleAuth && fileImportGoogleAuth) {
+    btnImportGoogleAuth.addEventListener('click', () => fileImportGoogleAuth.click());
+    fileImportGoogleAuth.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (evt) => {
+        try {
+          const parsed = JSON.parse(evt.target.result);
+          const block = parsed?.web || parsed?.installed || parsed;
+          const clientId = block?.client_id ? String(block.client_id).trim() : "";
+          const clientSecret = block?.client_secret ? String(block.client_secret).trim() : "";
+          const projectId = block?.project_id ? String(block.project_id).trim() : "";
+          const clientType = parsed?.web ? "web" : (parsed?.installed ? "installed" : "custom");
+          const redirectUris = Array.isArray(block?.redirect_uris)
+            ? block.redirect_uris.filter(u => typeof u === 'string' && /^https?:\/\//i.test(u.trim())).map(u => u.trim())
+            : [];
+
+          if (!clientId || !clientId.includes('.apps.googleusercontent.com')) {
+            throw new Error("未在 JSON 中找到有效的 Google OAuth client_id (.apps.googleusercontent.com)");
+          }
+
+          await StorageUtil.saveGoogleAuth({
+            clientId,
+            clientSecret,
+            projectId,
+            clientType,
+            redirectUris,
+            accessToken: "",
+            refreshToken: "",
+            expiresAt: 0,
+            email: ""
+          });
+          await renderGoogleAuthStatus();
+          const tipMode = clientType === 'installed'
+            ? "检测到您导入的是「桌面应用」凭据，建议直接点击第 ② 步「📋 复制授权链接 (跨浏览器)」完成授权（免配回调地址）！"
+            : "接下来请点击第 ② 步完成 Google 账号授权。";
+          alert("✅ Google 授权文件导入成功！\n\n" + tipMode);
+        } catch (err) {
+          alert("❌ 授权文件格式不正确：" + err.message + "\n\n请确认导入的是从 Google Cloud 凭据页面下载的 OAuth 2.0 客户端 JSON 文件。");
+        } finally {
+          fileImportGoogleAuth.value = "";
+        }
+      };
+      reader.readAsText(file);
     });
   }
 
-  // 打开添加弹窗
+  // 清除本地 OAuth 凭据
+  if (btnClearGoogleCred) {
+    btnClearGoogleCred.addEventListener('click', async () => {
+      if (confirm("确定清除本地保存的 Google 授权文件及登录态吗？")) {
+        chrome.runtime.sendMessage({ action: "GOOGLE_LOGOUT_OAUTH" }, async () => {
+          await StorageUtil.clearGoogleAuth();
+          chrome.storage.local.remove(['pendingManualOAuth']);
+          if (manualOAuthBox) manualOAuthBox.style.display = 'none';
+          await renderGoogleAuthStatus();
+        });
+      }
+    });
+  }
+
+  // 步骤 2：一键跳转 Google 官方页面登录授权（在控制台页直接走 PKCE 授权流，彻底避免用户慢速登录时 Service Worker 端口超时）
+  function base64UrlEncodeDash(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function randomUrlSafeDash(byteLength = 32) {
+    const arr = new Uint8Array(byteLength);
+    crypto.getRandomValues(arr);
+    return base64UrlEncodeDash(arr.buffer);
+  }
+
+  async function pkceChallengeDash(verifier) {
+    const data = new TextEncoder().encode(verifier);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return base64UrlEncodeDash(digest);
+  }
+
+  async function exchangeGoogleAuthCode(auth, code, codeVerifier, redirectUri) {
+    const tokenParams = new URLSearchParams({
+      client_id: auth.clientId,
+      code: code,
+      code_verifier: codeVerifier,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code"
+    });
+    if (auth.clientSecret) {
+      tokenParams.set("client_secret", auth.clientSecret);
+    }
+
+    const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: tokenParams.toString()
+    });
+    const tokenData = await tokenResp.json();
+    if (!tokenResp.ok || !tokenData.access_token) {
+      throw new Error(tokenData.error_description || tokenData.error || "换取访问令牌失败");
+    }
+
+    // 检查 Google 新版精细授权页中，用户是否勾选了 Google 表格权限复选框
+    const grantedScope = String(tokenData.scope || "");
+    if (!grantedScope.includes("spreadsheets")) {
+      throw new Error("您在 Google 授权页面未勾选「Google 表格」权限复选框！请重新授权，并务必把『查看、编辑、创建和删除您的所有 Google 表格』打上勾后再点继续。");
+    }
+
+    let userEmail = auth.email || "";
+    try {
+      const infoResp = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` }
+      });
+      if (infoResp.ok) {
+        const infoJson = await infoResp.json();
+        if (infoJson.email) userEmail = infoJson.email;
+      }
+    } catch (e) { /* ignore */ }
+
+    const expiresInSec = Number(tokenData.expires_in) || 3600;
+    await StorageUtil.saveGoogleAuth({
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token || auth.refreshToken || "",
+      expiresAt: Date.now() + expiresInSec * 1000,
+      email: userEmail
+    });
+
+    return userEmail;
+  }
+
+  if (btnGoogleOAuthLogin) {
+    btnGoogleOAuthLogin.addEventListener('click', async () => {
+      const auth = await StorageUtil.getGoogleAuth();
+      if (!auth.clientId) {
+        alert("请先点击上方「📂 导入授权文件」导入 Google OAuth JSON 凭据！");
+        return;
+      }
+
+      if (auth.clientType === 'installed') {
+        alert("💡 您导入的是 Google「桌面应用」凭据文件，Google 官方不允许桌面应用直接弹窗回调插件。\n\n请直接点击旁边的「📋 复制授权链接 (跨浏览器)」按钮，在任意浏览器打开授权并粘回地址栏网址即可 1 秒通过！");
+        return;
+      }
+
+      const origText = btnGoogleOAuthLogin.textContent;
+      btnGoogleOAuthLogin.disabled = true;
+      btnGoogleOAuthLogin.textContent = "⏳ 正在打开 Google 授权页...";
+
+      try {
+        const state = randomUrlSafeDash(16);
+        const codeVerifier = randomUrlSafeDash(48);
+        const codeChallenge = await pkceChallengeDash(codeVerifier);
+
+        const authParams = new URLSearchParams({
+          client_id: auth.clientId,
+          redirect_uri: fixedRedirectUri,
+          response_type: "code",
+          scope: "https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/userinfo.email",
+          access_type: "offline",
+          prompt: "consent select_account",
+          state: state,
+          code_challenge: codeChallenge,
+          code_challenge_method: "S256"
+        });
+
+        const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?${authParams.toString()}`;
+
+        const callbackUrl = await new Promise((resolve, reject) => {
+          chrome.identity.launchWebAuthFlow({ url: authUrl, interactive: true }, (respUrl) => {
+            if (chrome.runtime.lastError) {
+              reject(new Error(chrome.runtime.lastError.message || "用户取消了授权或授权窗口已关闭"));
+              return;
+            }
+            if (!respUrl) {
+              reject(new Error("未获取到 Google 授权回调地址"));
+              return;
+            }
+            resolve(respUrl);
+          });
+        });
+
+        const parsedCb = new URL(callbackUrl);
+        const returnedError = parsedCb.searchParams.get("error");
+        if (returnedError) {
+          throw new Error(`Google 拒绝了授权: ${returnedError}`);
+        }
+        if (parsedCb.searchParams.get("state") !== state) {
+          throw new Error("OAuth State 校验失败，已中止授权");
+        }
+        const code = parsedCb.searchParams.get("code");
+        if (!code) {
+          throw new Error("未从 Google 回调中获取到授权码");
+        }
+
+        btnGoogleOAuthLogin.textContent = "⏳ 正在完成令牌验证...";
+        const userEmail = await exchangeGoogleAuthCode(auth, code, codeVerifier, fixedRedirectUri);
+
+        await renderGoogleAuthStatus();
+        alert(`🎉 Google 账号授权成功！\n已绑定账号：${userEmail || '当前 Google 账号'}\n\n现在只需在下方添加 Google 表格网址即可自动写入线索！`);
+      } catch (err) {
+        alert("❌ 授权未完成：" + err.message + `\n\n常见排查：\n1. 请确认 Google Cloud 后台「已获授权的重定向 URI」已添加：\n${fixedRedirectUri}\n2. 若应用处于“测试模式”，请确认当前谷歌邮箱已添加到测试用户列表中。`);
+      } finally {
+        btnGoogleOAuthLogin.disabled = false;
+        btnGoogleOAuthLogin.textContent = origText;
+        renderGoogleAuthStatus();
+      }
+    });
+  }
+
+  // 步骤 2B：复制跨浏览器授权链接（适合防关联 / 在其他指定浏览器选择主谷歌账号授权）
+  if (btnCopyGoogleAuthLink) {
+    btnCopyGoogleAuthLink.addEventListener('click', async () => {
+      const auth = await StorageUtil.getGoogleAuth();
+      if (!auth.clientId) {
+        alert("请先点击上方「📂 导入授权文件」导入 Google OAuth JSON 凭据！");
+        return;
+      }
+
+      try {
+        const state = randomUrlSafeDash(16);
+        const codeVerifier = randomUrlSafeDash(48);
+        const codeChallenge = await pkceChallengeDash(codeVerifier);
+
+        // 智能匹配回调 URI，避免 redirect_uri_mismatch：
+        // 1. 若 JSON 内的 redirect_uris 已包含本扩展固定回调 URI，直接用它
+        // 2. 若是桌面应用 (installed) JSON，优先用 http://localhost (Google 原生免配放行)
+        // 3. 若是 Web 应用 JSON 且 JSON 里登记了其他已授权回调地址，优先直接复用 JSON 里的第一个地址！
+        const savedUris = Array.isArray(auth.redirectUris) ? auth.redirectUris : [];
+        let manualRedirectUri = fixedRedirectUri;
+        if (savedUris.includes(fixedRedirectUri)) {
+          manualRedirectUri = fixedRedirectUri;
+        } else if (auth.clientType === 'installed') {
+          manualRedirectUri = savedUris.find(u => u.startsWith('http://localhost')) || 'http://localhost';
+        } else if (savedUris.length > 0) {
+          manualRedirectUri = savedUris[0];
+        }
+
+        await new Promise((resolve) => {
+          chrome.storage.local.set({
+            pendingManualOAuth: {
+              state,
+              codeVerifier,
+              redirectUri: manualRedirectUri,
+              createdAt: Date.now()
+            }
+          }, resolve);
+        });
+
+        const authParams = new URLSearchParams({
+          client_id: auth.clientId,
+          redirect_uri: manualRedirectUri,
+          response_type: "code",
+          scope: "https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/userinfo.email",
+          access_type: "offline",
+          prompt: "consent select_account",
+          state: state,
+          code_challenge: codeChallenge,
+          code_challenge_method: "S256"
+        });
+        const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?${authParams.toString()}`;
+
+        try {
+          await navigator.clipboard.writeText(authUrl);
+        } catch (e) {
+          const ta = document.createElement('textarea');
+          ta.value = authUrl;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+
+        if (manualOAuthBox) manualOAuthBox.style.display = 'block';
+        if (inputManualCallbackUrl) {
+          inputManualCallbackUrl.value = "";
+          inputManualCallbackUrl.focus();
+        }
+
+        const orig = btnCopyGoogleAuthLink.textContent;
+        btnCopyGoogleAuthLink.textContent = "✓ 授权链接已复制!";
+        setTimeout(() => { btnCopyGoogleAuthLink.textContent = orig; }, 2500);
+      } catch (err) {
+        alert("生成授权链接失败: " + err.message);
+      }
+    });
+  }
+
+  // 提交跨浏览器跳转后的回调网址，完成 Token 换取
+  if (btnSubmitManualCallback) {
+    btnSubmitManualCallback.addEventListener('click', async () => {
+      const rawInput = (inputManualCallbackUrl ? inputManualCallbackUrl.value : "").trim();
+      if (!rawInput) {
+        alert("请先粘贴在目标浏览器中授权跳转后的完整地址栏网址！");
+        return;
+      }
+
+      const auth = await StorageUtil.getGoogleAuth();
+      const pending = await new Promise((resolve) => {
+        chrome.storage.local.get(['pendingManualOAuth'], (res) => resolve(res.pendingManualOAuth));
+      });
+
+      if (!pending || !pending.codeVerifier || !pending.state) {
+        alert("未找到待完成的跨浏览器授权会话，请重新点击「📋 复制授权链接 (跨浏览器)」生成链接。");
+        return;
+      }
+      if (Date.now() - (pending.createdAt || 0) > 15 * 60 * 1000) {
+        alert("该授权链接已超过 15 分钟有效期，请重新点击「📋 复制授权链接 (跨浏览器)」获取新链接。");
+        return;
+      }
+
+      const origText = btnSubmitManualCallback.textContent;
+      btnSubmitManualCallback.disabled = true;
+      btnSubmitManualCallback.textContent = "⏳ 正在验证授权...";
+
+      try {
+        let parsedUrl;
+        try {
+          parsedUrl = new URL(rawInput.startsWith('http') ? rawInput : ('https://dummy.local/' + rawInput.replace(/^\?*/, '?')));
+        } catch (e) {
+          throw new Error("粘贴的内容不是有效的回调网址，请完整复制浏览器地址栏中的 URL");
+        }
+
+        const returnedError = parsedUrl.searchParams.get("error");
+        if (returnedError) {
+          throw new Error(`Google 拒绝了授权: ${returnedError}`);
+        }
+        const returnedState = parsedUrl.searchParams.get("state");
+        if (returnedState !== pending.state) {
+          throw new Error("State 校验不匹配（可能粘贴了旧的回调地址，请使用最新复制的授权链接）");
+        }
+        const code = parsedUrl.searchParams.get("code");
+        if (!code) {
+          throw new Error("回调网址中缺少授权码 (?code=...)，请确认完整复制了地址栏");
+        }
+
+        const userEmail = await exchangeGoogleAuthCode(auth, code, pending.codeVerifier, pending.redirectUri);
+
+        // 用完即焚，清理临时会话
+        chrome.storage.local.remove(['pendingManualOAuth']);
+        if (inputManualCallbackUrl) inputManualCallbackUrl.value = "";
+        if (manualOAuthBox) manualOAuthBox.style.display = 'none';
+
+        await renderGoogleAuthStatus();
+        alert(`🎉 跨浏览器 Google 账号授权成功！\n已绑定账号：${userEmail || '当前 Google 账号'}\n\n现在只需在下方添加 Google 表格网址即可自动写入线索！`);
+      } catch (err) {
+        alert("❌ 完成授权失败：" + err.message);
+      } finally {
+        btnSubmitManualCallback.disabled = false;
+        btnSubmitManualCallback.textContent = origText;
+      }
+    });
+  }
+
+  // 退出 Google 账号授权（保留凭据 JSON，仅清 Token）
+  if (btnGoogleOAuthLogout) {
+    btnGoogleOAuthLogout.addEventListener('click', async () => {
+      if (confirm("确定退出当前 Google 账号授权吗？（退出后将暂停写入表格，随时可重新点选账号登录）")) {
+        chrome.runtime.sendMessage({ action: "GOOGLE_LOGOUT_OAUTH" }, async () => {
+          await renderGoogleAuthStatus();
+        });
+      }
+    });
+  }
+
+  // 打开添加表格弹窗
   if (btnOpenAddSheetModal) {
     btnOpenAddSheetModal.addEventListener('click', () => {
-      sheetModalTitle.textContent = "添加 Google 表格连接";
+      sheetModalTitle.textContent = "添加 Google 表格";
       sheetConfigId.value = "";
       sheetConfigName.value = "";
-      sheetConfigUrl.value = "";
+      if (sheetConfigDocUrl) sheetConfigDocUrl.value = "";
+      if (sheetConfigPlatform) sheetConfigPlatform.value = "all";
       sheetConfigTabName.value = "Sheet1";
       sheetConfigEnabled.checked = true;
       sheetModal.classList.add('active');
@@ -774,7 +1216,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (btnSheetModalSave) {
     btnSheetModalSave.addEventListener('click', async () => {
       const name = sheetConfigName.value.trim();
-      const url = sheetConfigUrl.value.trim();
+      const rawDocUrl = (sheetConfigDocUrl ? sheetConfigDocUrl.value : "").trim();
+      const spreadsheetId = StorageUtil.extractSpreadsheetId(rawDocUrl);
+      const platform = sheetConfigPlatform ? sheetConfigPlatform.value : "all";
       const tabName = sheetConfigTabName.value.trim() || "Sheet1";
       const enabled = sheetConfigEnabled.checked;
       const id = sheetConfigId.value;
@@ -783,29 +1227,34 @@ document.addEventListener('DOMContentLoaded', async () => {
         alert("请输入表格备注名称！");
         return;
       }
-      if (!url) {
-        alert("请输入 Google Apps Script Webhook 链接！");
+      if (!spreadsheetId) {
+        alert("请输入有效的 Google 表格链接（例如 https://docs.google.com/spreadsheets/d/.../edit）或表格 ID！");
         return;
       }
-      if (!url.startsWith("https://script.google.com/")) {
-        if (!confirm("提示：该链接似乎不是标准的 Google Apps Script 网址 (通常以 https://script.google.com/ 开头)，确定要保存吗？")) {
-          return;
-        }
-      }
+
+      const normalizedDocUrl = safeHttpUrl(rawDocUrl) || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
 
       let sheets = await StorageUtil.getGoogleSheets();
       if (id) {
-        // 编辑现有表格
         const idx = sheets.findIndex(s => s.id === id);
         if (idx !== -1) {
-          sheets[idx] = { ...sheets[idx], name, webhookUrl: url, sheetName: tabName, enabled };
+          sheets[idx] = {
+            ...sheets[idx],
+            name,
+            docUrl: normalizedDocUrl,
+            spreadsheetId,
+            platform,
+            sheetName: tabName,
+            enabled
+          };
         }
       } else {
-        // 新增表格 (无限添加)
         sheets.push({
-          id: "sheet_" + Date.now() + "_" + Math.floor(Math.random()*1000),
+          id: "sheet_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
           name,
-          webhookUrl: url,
+          docUrl: normalizedDocUrl,
+          spreadsheetId,
+          platform,
           sheetName: tabName,
           enabled,
           createdAt: Date.now()
@@ -828,25 +1277,30 @@ document.addEventListener('DOMContentLoaded', async () => {
       sheetsListContainer.innerHTML = `
         <div class="empty-sheets-box">
           <span class="empty-icon">📑</span>
-          <h4>尚未添加任何 Google 表格连接</h4>
-          <p>点击上方“+ 添加新表格连接”按钮，按照新手教程配置你的第一个在线表格。</p>
+          <h4>尚未添加任何 Google 表格</h4>
+          <p>完成上方谷歌账号授权后，点击右上角「+ 添加 Google 表格」直接粘贴表格链接即可实时写入线索。</p>
         </div>
       `;
       return;
     }
 
     sheetsListContainer.innerHTML = sheets.map(sheet => {
-      // 智能识别表格浏览链接（优先读 docUrl，其次如果 name 包含 docs.google.com 则自适应提取）
-      const rawDocUrl = sheet.docUrl || (sheet.name && sheet.name.includes('docs.google.com/spreadsheets') ? sheet.name : '');
-      const docUrl = safeHttpUrl(rawDocUrl);
+      const sid = sheet.spreadsheetId || StorageUtil.extractSpreadsheetId(sheet.docUrl || "");
+      const docUrl = safeHttpUrl(sheet.docUrl) || (sid ? `https://docs.google.com/spreadsheets/d/${sid}/edit` : '');
       const hasDocUrl = !!docUrl;
-      const safeWebhook = safeHttpUrl(sheet.webhookUrl) || '';
+      const platVal = sheet.platform || 'all';
+      const platBadge = platVal === 'youtube'
+        ? '<span class="tag" style="background: rgba(239,68,68,0.18); color: #fca5a5;">📺 仅 YouTube</span>'
+        : (platVal === 'facebook'
+          ? '<span class="tag" style="background: rgba(59,130,246,0.18); color: #93c5fd;">📘 仅 Facebook</span>'
+          : '<span class="tag" style="background: rgba(16,185,129,0.18); color: #6ee7b7;">🌐 全平台汇总</span>');
 
       return `
       <div class="sheet-card ${sheet.enabled ? '' : 'disabled'}" data-id="${escapeHtml(sheet.id)}">
         <div class="sheet-card-info">
           <div class="sheet-card-title-row">
             <h4 class="sheet-card-title" title="${escapeHtml(sheet.name)}">${escapeHtml(sheet.name)}</h4>
+            ${platBadge}
             <span class="sheet-status-badge ${sheet.enabled ? 'active' : 'inactive'}">
               ${sheet.enabled ? '🟢 正在同步' : '⚪ 已暂停'}
             </span>
@@ -856,24 +1310,19 @@ document.addEventListener('DOMContentLoaded', async () => {
                   ↗️ 打开表格
                 </a>
                 <button type="button" class="btn-quick-pill btn-copy-sheet-url" data-copy="${escapeHtml(docUrl)}" title="一键复制 Google 在线表格浏览网址">
-                  📋 复制表格
+                  📋 复制链接
                 </button>
               </div>
             ` : ''}
           </div>
           <div class="sheet-card-meta">
             <span class="meta-item"><b>工作表:</b> <code>${escapeHtml(sheet.sheetName || 'Sheet1')}</code></span>
-            <span class="meta-item meta-webhook">
-              <b>Webhook:</b> <code class="text-truncate" style="max-width: 280px;" title="${escapeHtml(sheet.webhookUrl)}">${escapeHtml(sheet.webhookUrl)}</code>
-              <button type="button" class="btn-quick-pill btn-copy-webhook-url" data-copy="${escapeHtml(sheet.webhookUrl)}" title="一键复制 Webhook 部署链接，方便转发给同事或在其它电脑上直接使用">
-                📋 复制 Webhook
-              </button>
-            </span>
+            <span class="meta-item"><b>表格 ID:</b> <code>${escapeHtml(sid || '需重新编辑填入表格网址')}</code></span>
           </div>
         </div>
         <div class="sheet-card-actions">
-          <button class="btn btn-sm btn-info btn-test-sheet" data-id="${escapeHtml(sheet.id)}" data-url="${escapeHtml(safeWebhook)}" data-sheet="${escapeHtml(sheet.sheetName || 'Sheet1')}">
-            ⚡ 测试发送
+          <button class="btn btn-sm btn-info btn-test-sheet" data-id="${escapeHtml(sheet.id)}" data-sid="${escapeHtml(sid)}" data-sheet="${escapeHtml(sheet.sheetName || 'Sheet1')}">
+            ⚡ 测试写入
           </button>
           <button class="btn btn-sm btn-secondary btn-edit-sheet" data-id="${escapeHtml(sheet.id)}">
             ✏️ 编辑
@@ -888,14 +1337,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       </div>
     `; }).join('');
 
-    // 绑定一键复制事件
-    sheetsListContainer.querySelectorAll('.btn-copy-sheet-url, .btn-copy-webhook-url').forEach(btn => {
+    // 绑定一键复制表格链接事件
+    sheetsListContainer.querySelectorAll('.btn-copy-sheet-url').forEach(btn => {
       btn.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopPropagation();
         const textToCopy = btn.getAttribute('data-copy');
         if (!textToCopy) return;
-
         try {
           await navigator.clipboard.writeText(textToCopy);
         } catch (err) {
@@ -906,16 +1354,13 @@ document.addEventListener('DOMContentLoaded', async () => {
           document.execCommand('copy');
           document.body.removeChild(textarea);
         }
-
         const originalHtml = btn.innerHTML;
         btn.innerHTML = `<span style="color: #4ade80; font-weight: 700;">✓ 已复制!</span>`;
-        setTimeout(() => {
-          btn.innerHTML = originalHtml;
-        }, 1500);
+        setTimeout(() => { btn.innerHTML = originalHtml; }, 1500);
       });
     });
 
-    // 绑定事件
+    // 启用/暂停切换
     sheetsListContainer.querySelectorAll('.btn-toggle-sheet').forEach(btn => {
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-id');
@@ -929,28 +1374,30 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
+    // 编辑表格
     sheetsListContainer.querySelectorAll('.btn-edit-sheet').forEach(btn => {
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-id');
         const sheets = await StorageUtil.getGoogleSheets();
         const target = sheets.find(s => s.id === id);
         if (target) {
-          sheetModalTitle.textContent = "编辑 Google 表格连接";
+          sheetModalTitle.textContent = "编辑 Google 表格";
           sheetConfigId.value = target.id;
-          sheetConfigName.value = target.name;
-          if (sheetConfigDocUrl) sheetConfigDocUrl.value = target.docUrl || "";
-          sheetConfigUrl.value = target.webhookUrl;
+          sheetConfigName.value = target.name || "";
+          if (sheetConfigDocUrl) sheetConfigDocUrl.value = target.docUrl || target.spreadsheetId || "";
+          if (sheetConfigPlatform) sheetConfigPlatform.value = target.platform || "all";
           sheetConfigTabName.value = target.sheetName || "Sheet1";
-          sheetConfigEnabled.checked = target.enabled;
+          sheetConfigEnabled.checked = target.enabled !== false;
           sheetModal.classList.add('active');
         }
       });
     });
 
+    // 删除表格
     sheetsListContainer.querySelectorAll('.btn-delete-sheet').forEach(btn => {
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-id');
-        if (confirm("确定要删除这个 Google 表格连接吗？")) {
+        if (confirm("确定要删除这个 Google 表格配置吗？")) {
           let sheets = await StorageUtil.getGoogleSheets();
           sheets = sheets.filter(s => s.id !== id);
           await StorageUtil.saveGoogleSheets(sheets);
@@ -959,17 +1406,22 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
+    // 测试写入
     sheetsListContainer.querySelectorAll('.btn-test-sheet').forEach(btn => {
       btn.addEventListener('click', async () => {
-        const webhookUrl = btn.getAttribute('data-url');
+        const spreadsheetId = btn.getAttribute('data-sid');
         const sheetName = btn.getAttribute('data-sheet');
+        if (!spreadsheetId) {
+          alert("该记录缺少表格链接/ID，请点击「✏️ 编辑」填入 Google 表格网址后重试！");
+          return;
+        }
         const origText = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = "⏳ 正在发送测试行...";
+        btn.innerHTML = "⏳ 正在测试写入...";
 
         chrome.runtime.sendMessage({
           action: "TEST_GOOGLE_SHEET",
-          webhookUrl,
+          spreadsheetId,
           sheetName
         }, (res) => {
           btn.disabled = false;
@@ -977,9 +1429,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (chrome.runtime.lastError) {
             alert("测试请求失败: " + chrome.runtime.lastError.message);
           } else if (res && res.success) {
-            alert("🎉 测试成功！已向你的 Google 表格成功写入一行测试数据。\n请前往表格查看是否已生成 11 列完整表头与测试记录。");
+            alert("🎉 测试成功！已通过 Google 官方接口向表格成功写入一行测试数据。\n请打开表格查看是否已自动生成 11 列标准表头与测试记录！");
           } else {
-            alert("❌ 测试写入失败，原因: " + (res ? res.error : "未知错误") + "\n\n排查建议：\n1. 请检查 Webhook 链接是否完整正确；\n2. 部署时【谁可以访问 (Who has access)】必须设置为【任何人 (Anyone)】！");
+            alert("❌ 测试写入失败：" + (res ? res.error : "未知错误") + "\n\n排查建议：\n1. 请确认上方已完成 Google 账号授权登录；\n2. 确认当前授权的 Google 账号对该表格拥有「编辑」权限；\n3. 确认工作表名称（如 Sheet1）与表格底部标签名完全一致。");
           }
         });
       });
@@ -999,6 +1451,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 初次加载数据
   renderRules();
   loadAntibanSettings();
+  renderGoogleAuthStatus();
   renderGoogleSheets();
   renderLogs();
   updateStatusIndicator();

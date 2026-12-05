@@ -1,6 +1,6 @@
 /**
- * FB 智能私信大师 - Background Service Worker v6.0.0
- * 单标签稳定架构：专为专业面板【评论管理工具】集中监控打造
+ * FB & YT 私信留言助手 - Background Service Worker v1.8.0
+ * 双平台单标签稳定架构：支持 Facebook 评论管理工具 & YouTube Studio 集中监控与 Google Sheets API 直连
  */
 
 importScripts('../utils/storage.js');
@@ -37,16 +37,10 @@ async function setYtWorkerState(newState) {
   });
 }
 
-console.log("FB & YT Auto-Responder Service Worker v7.0.0 Initialized.");
+console.log("FB & YT Auto-Responder Service Worker v8.0.0 Initialized (Google OAuth 2.0 + Sheets API v4).");
 
-function isValidGoogleAppsScriptUrl(url) {
-  if (!url || typeof url !== 'string') return false;
-  try {
-    const u = new URL(url);
-    return u.protocol === 'https:' && u.hostname === 'script.google.com';
-  } catch (e) {
-    return false;
-  }
+function isValidSpreadsheetId(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9-_]{20,}$/.test(id.trim());
 }
 
 // ── 监听来自 Popup 与 Content Script 的指令 ──────────────────────────────
@@ -56,8 +50,9 @@ chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
     return false;
   }
 
-  // 安全校验 2：管控指令 (启动/停止/测试/打开面板) 仅允许来自内部扩展页面 (Popup/Dashboard)，禁止网页 Content Script 越权调用
-  const isInternalPage = !sender.tab;
+  // 安全校验 2：管控指令 (启动/停止/测试/打开面板/授权) 仅允许来自内部扩展页面 (Popup 或标签页中的 Dashboard)，禁止网页 Content Script 越权调用
+  const extPrefix = `chrome-extension://${chrome.runtime.id}/`;
+  const isInternalPage = !sender.tab || (typeof sender.url === 'string' && sender.url.startsWith(extPrefix));
   const senderUrl = sender.tab && sender.tab.url ? sender.tab.url : '';
   const isFromFbTab = (() => {
     try {
@@ -99,7 +94,10 @@ chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
       sendResponse({ success: false, error: "Invalid sender or payload" });
       return false;
     }
-    syncToGoogleSheets(req.payload).then(res => {
+    const sourcePlatform = (req.platform === 'youtube' || req.platform === 'facebook')
+      ? req.platform
+      : (isFromYtTab ? 'youtube' : (isFromFbTab ? 'facebook' : 'all'));
+    syncToGoogleSheets(req.payload, sourcePlatform).then(res => {
       sendResponse(res);
     }).catch(err => {
       sendResponse({ success: false, error: err.message });
@@ -116,12 +114,41 @@ chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
     return true;
   } else if (req.action === "TEST_GOOGLE_SHEET") {
     if (!isInternalPage) return false;
-    testGoogleSheetConnection(req.webhookUrl, req.sheetName).then(res => {
+    testGoogleSheetConnection(req.spreadsheetId, req.sheetName).then(res => {
       sendResponse(res);
     }).catch(err => {
       sendResponse({ success: false, error: err.message });
     });
     return true; // 异步响应
+  } else if (req.action === "GOOGLE_START_OAUTH") {
+    if (!isInternalPage) return false;
+    startGoogleOAuthFlow().then(res => {
+      sendResponse(res);
+    }).catch(err => {
+      sendResponse({ success: false, error: err.message });
+    });
+    return true; // 异步响应
+  } else if (req.action === "GOOGLE_LOGOUT_OAUTH") {
+    if (!isInternalPage) return false;
+    (async () => {
+      try {
+        const auth = await StorageUtil.getGoogleAuth();
+        const tokenToRevoke = auth.refreshToken || auth.accessToken;
+        if (tokenToRevoke) {
+          await fetch("https://oauth2.googleapis.com/revoke", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ token: tokenToRevoke }).toString()
+          }).catch(() => {});
+        }
+        await StorageUtil.clearGoogleAuthTokens();
+        chrome.storage.local.remove(['pendingManualOAuth']);
+        sendResponse({ success: true });
+      } catch (err) {
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
   } else if (req.action === "YT_START_MONITOR") {
     if (!isInternalPage) return false;
     startYtMonitoring();
@@ -462,7 +489,7 @@ async function triggerYtEmergencyBrake(reason) {
     chrome.notifications.create("yt_emergency_brake", {
       type: "basic",
       iconUrl: iconUrl,
-      title: "YouTube 评论助手 - 紧急熔断通知",
+      title: "FB & YT 私信留言助手 - YouTube 紧急熔断通知",
       message: alertMsg
     }, () => {
       if (chrome.runtime.lastError) { /* suppress */ }
@@ -498,7 +525,7 @@ async function triggerEmergencyBrake(reason) {
     chrome.notifications.create("fb_emergency_brake", {
       type: "basic",
       iconUrl: iconUrl,
-      title: "FB 智能私信大师 - 紧急熔断通知",
+      title: "FB & YT 私信留言助手 - Facebook 紧急熔断通知",
       message: alertMsg
     }, () => {
       if (chrome.runtime.lastError) { /* suppress */ }
@@ -508,30 +535,293 @@ async function triggerEmergencyBrake(reason) {
   }
 }
 
-// ── 谷歌表格同步引擎 ──────────────────────────────────────────────────────
-async function syncToGoogleSheets(rowPayload) {
+// ── Google OAuth 2.0 (PKCE) 授权与 Sheets API v4 直连同步引擎 ────────────────
+
+function base64UrlEncode(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function generateRandomUrlSafeString(byteLength = 32) {
+  const arr = new Uint8Array(byteLength);
+  crypto.getRandomValues(arr);
+  return base64UrlEncode(arr.buffer);
+}
+
+async function generatePkceChallenge(verifier) {
+  const data = new TextEncoder().encode(verifier);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return base64UrlEncode(digest);
+}
+
+async function startGoogleOAuthFlow() {
+  const auth = await StorageUtil.getGoogleAuth();
+  if (!auth.clientId) {
+    throw new Error("请先导入 Google OAuth 授权凭据文件 (.json)！");
+  }
+
+  const redirectUri = chrome.identity.getRedirectURL();
+  const state = generateRandomUrlSafeString(16);
+  const codeVerifier = generateRandomUrlSafeString(48);
+  const codeChallenge = await generatePkceChallenge(codeVerifier);
+
+  const authParams = new URLSearchParams({
+    client_id: auth.clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: "https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/userinfo.email",
+    access_type: "offline",
+    prompt: "consent select_account",
+    state: state,
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256"
+  });
+
+  const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?${authParams.toString()}`;
+
+  const callbackUrl = await new Promise((resolve, reject) => {
+    chrome.identity.launchWebAuthFlow({ url: authUrl, interactive: true }, (respUrl) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message || "用户取消了授权或授权页面异常"));
+        return;
+      }
+      if (!respUrl) {
+        reject(new Error("未获取到 Google 授权回调地址"));
+        return;
+      }
+      resolve(respUrl);
+    });
+  });
+
+  const parsedCb = new URL(callbackUrl);
+  const returnedError = parsedCb.searchParams.get("error");
+  if (returnedError) {
+    throw new Error(`Google 拒绝了授权: ${returnedError}`);
+  }
+  const returnedState = parsedCb.searchParams.get("state");
+  if (returnedState !== state) {
+    throw new Error("OAuth State 校验失败，已中止授权（防止 CSRF 攻击）");
+  }
+  const code = parsedCb.searchParams.get("code");
+  if (!code) {
+    throw new Error("未从 Google 回调中获取到授权码 (code)");
+  }
+
+  const tokenParams = new URLSearchParams({
+    client_id: auth.clientId,
+    code: code,
+    code_verifier: codeVerifier,
+    redirect_uri: redirectUri,
+    grant_type: "authorization_code"
+  });
+  if (auth.clientSecret) {
+    tokenParams.set("client_secret", auth.clientSecret);
+  }
+
+  const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: tokenParams.toString()
+  });
+
+  const tokenData = await tokenResp.json();
+  if (!tokenResp.ok || !tokenData.access_token) {
+    const errMsg = tokenData.error_description || tokenData.error || "换取访问令牌失败";
+    throw new Error(`Token 获取失败: ${errMsg}`);
+  }
+  if (!String(tokenData.scope || "").includes("spreadsheets")) {
+    throw new Error("您在 Google 授权页面未勾选 Google 表格访问权限，请重新授权");
+  }
+
+  // 查询授权 Google 账号邮箱用于界面展示
+  let userEmail = auth.email || "";
+  try {
+    const infoResp = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` }
+    });
+    if (infoResp.ok) {
+      const infoJson = await infoResp.json();
+      if (infoJson.email) userEmail = infoJson.email;
+    }
+  } catch (e) { /* ignore email fetch error */ }
+
+  const expiresInSec = Number(tokenData.expires_in) || 3600;
+  const savedAuth = await StorageUtil.saveGoogleAuth({
+    accessToken: tokenData.access_token,
+    refreshToken: tokenData.refresh_token || auth.refreshToken || "",
+    expiresAt: Date.now() + expiresInSec * 1000,
+    email: userEmail
+  });
+
+  return {
+    success: true,
+    email: savedAuth.email,
+    hasRefreshToken: !!savedAuth.refreshToken
+  };
+}
+
+async function getValidGoogleAccessToken() {
+  const auth = await StorageUtil.getGoogleAuth();
+  if (!auth.clientId) {
+    throw new Error("尚未导入 Google OAuth 授权文件");
+  }
+  if (!auth.accessToken && !auth.refreshToken) {
+    throw new Error("尚未授权登录 Google 账号，请前往控制台点击授权");
+  }
+
+  // 未过期（预留 60 秒缓冲）直接复用
+  if (auth.accessToken && auth.expiresAt && Date.now() < auth.expiresAt - 60000) {
+    return auth.accessToken;
+  }
+
+  // 已过期则使用 refresh_token 自动静默续期
+  if (!auth.refreshToken) {
+    throw new Error("Google 访问令牌已过期且缺少续期凭证，请重新点击授权登录");
+  }
+
+  const refreshParams = new URLSearchParams({
+    client_id: auth.clientId,
+    refresh_token: auth.refreshToken,
+    grant_type: "refresh_token"
+  });
+  if (auth.clientSecret) {
+    refreshParams.set("client_secret", auth.clientSecret);
+  }
+
+  const resp = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: refreshParams.toString()
+  });
+
+  const data = await resp.json();
+  if (!resp.ok || !data.access_token) {
+    await StorageUtil.saveGoogleAuth({ accessToken: "", expiresAt: 0 });
+    throw new Error(`Google 授权已失效 (${data.error_description || data.error || '请重新授权登录'})`);
+  }
+
+  const expiresInSec = Number(data.expires_in) || 3600;
+  await StorageUtil.saveGoogleAuth({
+    accessToken: data.access_token,
+    expiresAt: Date.now() + expiresInSec * 1000
+  });
+
+  return data.access_token;
+}
+
+const DEFAULT_SHEET_HEADERS = [
+  "填表时间戳",
+  "填表日期",
+  "留言用户ID",
+  "留言用户姓名",
+  "留言用户主页连接",
+  "评论贴文/作品连接",
+  "评论内容",
+  "来源",
+  "标签",
+  "留言日期",
+  "主页/频道ID"
+];
+
+async function appendRowViaSheetsApi(accessToken, spreadsheetId, sheetName, rowArray) {
+  if (!isValidSpreadsheetId(spreadsheetId)) {
+    throw new Error("无效的 Google 表格 ID");
+  }
+  const safeSheetName = (sheetName || "Sheet1").trim().replace(/'/g, "''");
+  const quotedTab = `'${safeSheetName}'`;
+  const checkRange = encodeURIComponent(`${quotedTab}!A1:K1`);
+
+  // 1. 检查首行是否为空，若空表则自动初始化标准 11 列表头
+  const checkUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${checkRange}`;
+  const checkResp = await fetch(checkUrl, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+
+  if (!checkResp.ok) {
+    const errBody = await checkResp.json().catch(() => ({}));
+    const msg = errBody?.error?.message || `HTTP ${checkResp.status}`;
+    if (checkResp.status === 403) {
+      // 自动核查 Token 实际授予的 scope（通过 POST 请求体传递 token，避免出现在 URL Query 中）
+      try {
+        const tiResp = await fetch("https://oauth2.googleapis.com/tokeninfo", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ access_token: accessToken }).toString()
+        });
+        if (tiResp.ok) {
+          const tiData = await tiResp.json();
+          const sc = String(tiData.scope || "");
+          if (!sc.includes("spreadsheets")) {
+            throw new Error("当前授权未勾选「Google 表格」读写权限！请点击上方「重新授权」，在 Google 授权页务必勾选『Google 表格』复选框后再点继续。");
+          }
+        }
+      } catch (scopeErr) {
+        if (scopeErr.message.includes("未勾选")) throw scopeErr;
+      }
+    }
+    throw new Error(`读取表格失败 (${msg})，请确认已将表格直接「共享(编辑者)」给当前授权的谷歌邮箱，且不是 .xlsx 格式文件`);
+  }
+
+  const checkJson = await checkResp.json();
+  const rowsToWrite = [];
+  if (!checkJson.values || checkJson.values.length === 0) {
+    rowsToWrite.push(DEFAULT_SHEET_HEADERS);
+  }
+  rowsToWrite.push(rowArray.map(v => (v === null || v === undefined ? "" : String(v))));
+
+  // 2. 使用 valueInputOption=RAW 追加写入，天然杜绝表格公式注入
+  const appendRange = encodeURIComponent(`${quotedTab}!A1`);
+  const appendUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${appendRange}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
+  const appendResp = await fetch(appendUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      majorDimension: "ROWS",
+      values: rowsToWrite
+    })
+  });
+
+  const appendJson = await appendResp.json().catch(() => ({}));
+  if (!appendResp.ok) {
+    const msg = appendJson?.error?.message || `HTTP ${appendResp.status}`;
+    throw new Error(`写入表格失败 (${msg})`);
+  }
+
+  return appendJson;
+}
+
+async function syncToGoogleSheets(rowPayload, sourcePlatform = 'all') {
   try {
     const sheets = await StorageUtil.getGoogleSheets();
-    const enabledSheets = sheets.filter(s => s.enabled && isValidGoogleAppsScriptUrl(s.webhookUrl));
+    const enabledSheets = sheets.filter(s => {
+      if (!s.enabled) return false;
+      const sid = s.spreadsheetId || StorageUtil.extractSpreadsheetId(s.docUrl);
+      if (!isValidSpreadsheetId(sid)) return false;
+      const targetPlat = s.platform || 'all';
+      return targetPlat === 'all' || sourcePlatform === 'all' || targetPlat === sourcePlatform;
+    });
+
     if (enabledSheets.length === 0) return { success: true, count: 0 };
 
-    console.log(`[Google Sheets] 开始向 ${enabledSheets.length} 个启用表格推送数据...`);
+    const accessToken = await getValidGoogleAccessToken();
+    console.log(`[Google Sheets API] 开始向 ${enabledSheets.length} 个匹配表格推送 (${sourcePlatform}) 数据...`);
+
     const promises = enabledSheets.map(async (sheet) => {
-      const bodyData = {
-        sheetName: sheet.sheetName || "Sheet1",
-        row: rowPayload
-      };
+      const sid = sheet.spreadsheetId || StorageUtil.extractSpreadsheetId(sheet.docUrl);
       try {
-        const resp = await fetch(sheet.webhookUrl, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify(bodyData)
-        });
-        const resText = await resp.text();
-        console.log(`[Google Sheets] 表格 [${sheet.name}] 同步成功:`, resText);
-        return { id: sheet.id, success: true, response: resText };
+        const res = await appendRowViaSheetsApi(accessToken, sid, sheet.sheetName || "Sheet1", rowPayload);
+        console.log(`[Google Sheets API] 表格 [${sheet.name}] 写入成功`);
+        return { id: sheet.id, success: true, response: res };
       } catch (err) {
-        console.error(`[Google Sheets] 表格 [${sheet.name}] 同步失败:`, err);
+        console.error(`[Google Sheets API] 表格 [${sheet.name}] 写入失败:`, err);
         return { id: sheet.id, success: false, error: err.message };
       }
     });
@@ -539,49 +829,39 @@ async function syncToGoogleSheets(rowPayload) {
     const results = await Promise.all(promises);
     return { success: true, count: enabledSheets.length, results };
   } catch (e) {
-    console.error("[Google Sheets] syncToGoogleSheets 发生异常:", e);
+    console.error("[Google Sheets API] syncToGoogleSheets 发生异常:", e);
     return { success: false, error: e.message };
   }
 }
 
-async function testGoogleSheetConnection(webhookUrl, sheetName) {
+async function testGoogleSheetConnection(spreadsheetId, sheetName) {
   try {
-    if (!webhookUrl) throw new Error("缺少 Webhook 链接");
-    if (!isValidGoogleAppsScriptUrl(webhookUrl)) {
-      throw new Error("无效的 Webhook 链接：必须为 https://script.google.com/ 开头的安全地址");
+    const sid = StorageUtil.extractSpreadsheetId(spreadsheetId);
+    if (!isValidSpreadsheetId(sid)) {
+      throw new Error("无效的 Google 表格链接或表格 ID");
     }
+
+    const accessToken = await getValidGoogleAccessToken();
     const now = new Date();
     const timeStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')} ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
     const dateStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
-    const hourStr = String(now.getHours());
 
     const testRow = [
-      timeStr,                                      // A: 填表时间戳
-      dateStr,                                      // B: 填表日期
-      "100088889999000",                            // C: 留言用户ID
-      "测试用户_TestUser",                          // D: 留言用户姓名
-      "https://facebook.com/test_user",             // E: 留言用户主页连接
-      "https://facebook.com/reel/123456789",        // F: 评论贴文连接
-      "这是一条来自插件的连通性测试数据！",        // G: 评论内容
-      "FB自动监控插件 (测试)",                      // H: 来源
-      "测试连接",                                   // I: 标签
-      "刚刚",                                       // J: 留言日期
-      "page_test_123"                               // K: 本公共主页ID
+      timeStr,
+      dateStr,
+      "100088889999000",
+      "测试用户_TestUser",
+      "https://www.facebook.com/test_user",
+      "https://www.youtube.com/watch?v=test123",
+      "这是一条来自 Google OAuth 2.0 直连模式的连通性测试数据！",
+      "FB & YT 私信留言助手 (测试)",
+      "测试连接",
+      "刚刚",
+      "test_channel_or_page"
     ];
 
-    const bodyData = {
-      sheetName: sheetName || "Sheet1",
-      row: testRow
-    };
-
-    const resp = await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(bodyData)
-    });
-
-    const resText = await resp.text();
-    return { success: true, response: resText };
+    const res = await appendRowViaSheetsApi(accessToken, sid, sheetName || "Sheet1", testRow);
+    return { success: true, response: res };
   } catch (err) {
     return { success: false, error: err.message };
   }

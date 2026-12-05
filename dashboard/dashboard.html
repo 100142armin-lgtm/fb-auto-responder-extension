@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>FB 智能自动回复与私信大师 - 全功能管理控制台</title>
+  <title>FB & YT 私信留言助手 - 管理控制台</title>
   <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
@@ -13,8 +13,8 @@
       <div class="sidebar-header">
         <img src="../assets/icon128.png" alt="Logo" class="sidebar-logo">
         <div class="sidebar-title">
-          <h2>FB & YT 智能助手</h2>
-          <span>Pro Studio v1.7.2</span>
+          <h2>FB & YT 私信留言助手</h2>
+          <span>Pro Studio v1.8.0</span>
         </div>
       </div>
 
@@ -251,63 +251,81 @@
           <div class="card">
             <div class="card-header flex-between">
               <div>
-                <h3>📈 谷歌在线表格（Google Sheets）同步中心</h3>
-                <p class="subtitle">可无限添加多个 Google 表格连接。插件抓取到留言线索后，将实时多线程追加写入到已启用的表格中。</p>
+                <h3>📈 谷歌在线表格（Google Sheets）OAuth 直连中心</h3>
+                <p class="subtitle">导入授权文件并登录你的 Google 账号后，只需填入表格网址即可自动同步 Facebook 与 YouTube 线索，无需在表格里写任何脚本代码！</p>
               </div>
-              <button class="btn btn-primary" id="btnOpenAddSheetModal">+ 添加新表格连接</button>
+              <button class="btn btn-primary" id="btnOpenAddSheetModal">+ 添加 Google 表格</button>
             </div>
             <div class="card-body">
-              <!-- 新手指南与脚本代码折叠卡片 -->
+
+              <!-- 步骤 1 & 2：Google OAuth 授权中心 -->
+              <div style="background: rgba(16, 185, 129, 0.06); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 10px; padding: 16px; margin-bottom: 18px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+                  <h4 style="margin: 0; color: #34d399; font-size: 15px; font-weight: 700;">🔐 Google 账号授权配置（仅需操作一次）</h4>
+                  <span id="googleAuthBadge" class="sheet-status-badge inactive">⚪ 尚未授权</span>
+                </div>
+
+                <!-- 第一步：导入授权 JSON -->
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: rgba(0,0,0,0.18); padding: 12px 14px; border-radius: 8px; margin-bottom: 10px;">
+                  <div>
+                    <div style="font-size: 13px; font-weight: 600; color: #f3f4f6;">① 导入 Google OAuth 授权文件 (.json)</div>
+                    <div id="googleCredStatusText" style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">支持 Google Cloud 下载的 Web 应用 / 桌面应用 OAuth 凭据 JSON（仅保存在本地浏览器）</div>
+                  </div>
+                  <div style="display: flex; gap: 8px; align-items: center;">
+                    <input type="file" id="fileImportGoogleAuth" accept=".json" style="display: none;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnImportGoogleAuth">📂 导入授权文件</button>
+                    <button type="button" class="btn btn-danger-outline btn-sm" id="btnClearGoogleCred" style="display: none;">🗑️ 清除凭据</button>
+                  </div>
+                </div>
+
+                <!-- 第二步：一键跳转 Google 账号授权 / 跨浏览器复制授权链接 -->
+                <div style="background: rgba(0,0,0,0.18); padding: 12px 14px; border-radius: 8px;">
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                    <div>
+                      <div style="font-size: 13px; font-weight: 600; color: #f3f4f6;">② 登录并授权你的 Google 账号</div>
+                      <div id="googleAccountInfoText" style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">支持直接弹窗授权，或复制授权链接到你指定的其他浏览器点选谷歌账号授权（不登录当前浏览器，防关联）</div>
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                      <button type="button" class="btn btn-success btn-sm" id="btnGoogleOAuthLogin">🔑 本浏览器直接授权</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="btnCopyGoogleAuthLink">📋 复制授权链接 (跨浏览器)</button>
+                      <button type="button" class="btn btn-danger-outline btn-sm" id="btnGoogleOAuthLogout" style="display: none;">🚪 退出授权</button>
+                    </div>
+                  </div>
+
+                  <!-- 跨浏览器回调网址粘贴区（点击复制授权链接后自动展开） -->
+                  <div id="manualOAuthBox" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px dashed rgba(255,255,255,0.12);">
+                    <div style="font-size: 12px; color: #93c5fd; margin-bottom: 8px; line-height: 1.5;">
+                      💡 <b>跨浏览器授权步骤：</b><br>
+                      1. 授权链接已复制！请粘贴到你<b>指定的浏览器</b>打开，选择你的谷歌账户并点击「允许」；<br>
+                      2. 授权跳转后，那个浏览器会提示“无法访问此网站”（<b>这是正常现象</b>），直接复制那个浏览器<b>地址栏里的完整网址</b>粘贴到下方即可完成绑定：
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                      <input type="text" id="inputManualCallbackUrl" class="form-input" style="flex: 1; min-width: 260px;" placeholder="粘贴授权跳转后的完整地址栏网址 (例如 https://.../?state=...&code=...)">
+                      <button type="button" class="btn btn-primary btn-sm" id="btnSubmitManualCallback">✅ 确认完成授权</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 管理员一次性配置参考折叠卡片 -->
               <div class="sheets-guide-box">
                 <div class="guide-header" id="guideHeader">
-                  <span>💡 <b>如何获取 Google 表格接收链接 (Apps Script Webhook)？</b>（点击展开/折叠简易教程）</span>
+                  <span>💡 <b>管理员指引：如何生成团队通用的 Google 授权文件 (.json)？</b>（点击展开/折叠）</span>
                   <span class="guide-arrow" id="guideArrow">▼</span>
                 </div>
                 <div class="guide-content" id="guideContent">
                   <ol class="guide-steps">
-                    <li>新建或打开你的任意 Google 表格，点击顶部菜单的 <code>扩展程序 (Extensions)</code> ➔ <code>Apps Script</code>。</li>
-                    <li>将下方代码框中的脚本全选覆盖粘贴到编辑器中，点击顶部的 💾 <b>保存图标</b>。</li>
-                    <li>点击右上角的 <b>部署 (Deploy)</b> ➔ <b>新建部署 (New deployment)</b>。</li>
-                    <li>点击齿轮图标选择 <b>Web 应用 (Web app)</b>，配置：
-                      <ul>
-                        <li><b>说明</b>：可留空或输入 <code>FB线索接收</code></li>
-                        <li><b>执行身份 (Execute as)</b>：<code>我 (Me)</code></li>
-                        <li><b>谁可以访问 (Who has access)</b>：选择 <code>任何人 (Anyone)</code>（⚠️ 关键！否则插件无法免密提交数据）</li>
-                      </ul>
+                    <li>登录 <b>Google Cloud Console</b>，创建项目并在「API 和服务 → 库」中启用 <code>Google Sheets API</code>。</li>
+                    <li>在「OAuth 同意屏幕」中配置应用名称（建议点击发布到生产环境避免测试模式 7 天过期）。</li>
+                    <li>在「凭据 → 创建凭据 → OAuth 客户端 ID」中选择 <b>Web 应用 (Web application)</b>。</li>
+                    <li>在 <b>已获授权的重定向 URI</b> 中粘贴下方本插件的<b>固定回调地址</b>（全团队所有电脑完全一致）：
+                      <div style="display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap;">
+                        <code id="oauthRedirectUriDisplay" style="background: rgba(0,0,0,0.35); padding: 4px 8px; border-radius: 4px; color: #38bdf8; word-break: break-all;">加载中...</code>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btnCopyRedirectUri">📋 复制回调地址</button>
+                      </div>
                     </li>
-                    <li>点击 <b>部署 (Deploy)</b>，在弹窗中授予权限，复制生成的 <b>Web 应用网址 (Web App URL)</b>，填入下方表格配置即可！</li>
+                    <li>点击创建后下载 JSON 文件，发给团队成员在上方点击「📂 导入授权文件」并点选自己的 Google 账号授权即可！</li>
                   </ol>
-                  <div class="code-container">
-                    <div class="code-header">
-                      <span>Google Apps Script 接收端通用脚本</span>
-                      <button class="btn btn-secondary btn-sm" id="btnCopyGasCode">📋 一键复制脚本代码</button>
-                    </div>
-                    <pre class="code-block" id="gasCodeBlock"><code>function doPost(e) {
-  try {
-    var data = JSON.parse(e.postData.contents);
-    var sheetName = data.sheetName || "Sheet1";
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheet = ss.getSheetByName(sheetName) || ss.getSheets()[0];
-    
-    // 如果表格为空，自动初始化 11 列标准表头
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow([
-        "填表时间戳", "填表日期", "留言用户ID", "留言用户姓名", "留言用户主页连接",
-        "评论贴文连接", "评论内容", "来源", "标签", "留言日期", "本公共主页ID"
-      ]);
-    }
-    
-    // 写入当前线索数据行
-    sheet.appendRow(data.row);
-    
-    return ContentService.createTextOutput(JSON.stringify({ status: "success", message: "数据已写入" }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-}</code></pre>
-                  </div>
                 </div>
               </div>
 
@@ -315,7 +333,7 @@
               <div class="sheets-list-wrapper">
                 <div class="sheets-list-header">
                   <h4>已配置的目标表格列表 (<span id="sheetsCount">0</span>)</h4>
-                  <span class="sheets-tip">支持单独开关任一表格，或点击“测试发送”实时验证连通性</span>
+                  <span class="sheets-tip">支持分别指定 Facebook / YouTube / 全平台写入不同表格，点击“测试写入”即时验证</span>
                 </div>
                 <div class="sheets-list" id="sheetsListContainer">
                   <!-- 动态渲染各表格卡片 -->
@@ -476,7 +494,7 @@
   <div class="modal" id="sheetModal">
     <div class="modal-content">
       <div class="modal-header">
-        <h3 id="sheetModalTitle">添加 Google 表格连接</h3>
+        <h3 id="sheetModalTitle">添加 Google 表格</h3>
         <button class="modal-close" id="btnSheetModalClose">&times;</button>
       </div>
       <div class="modal-body">
@@ -486,19 +504,22 @@
           <input type="text" id="sheetConfigName" class="form-input" placeholder="例: 主推产品线客资汇总表">
         </div>
         <div class="form-group">
-          <label>Google 表格浏览链接 (选填，方便一键打开与分享):</label>
-          <input type="url" id="sheetConfigDocUrl" class="form-input" placeholder="https://docs.google.com/spreadsheets/d/.../edit">
-          <small class="help-text">填入在线表格的浏览器访问网址，支持在控制台一键直达或复制转发</small>
+          <label>Google 表格链接 (或表格 ID): <span class="text-danger">*</span></label>
+          <input type="text" id="sheetConfigDocUrl" class="form-input" placeholder="https://docs.google.com/spreadsheets/d/1AbC.../edit">
+          <small class="help-text">直接粘贴浏览器里的 Google 表格网址，确保当前授权的 Google 账号对该表格拥有编辑权限</small>
         </div>
         <div class="form-group">
-          <label>Google Apps Script Webhook 链接: <span class="text-danger">*</span></label>
-          <input type="url" id="sheetConfigUrl" class="form-input" placeholder="https://script.google.com/macros/s/AKfycb.../exec">
-          <small class="help-text">填入部署为 Web 应用后生成的专属 Exec 网址</small>
+          <label>同步数据来源平台:</label>
+          <select id="sheetConfigPlatform" class="form-select">
+            <option value="all">🌐 全平台汇总 (Facebook + YouTube 均写入)</option>
+            <option value="facebook">📘 仅同步 Facebook 线索</option>
+            <option value="youtube">📺 仅同步 YouTube 线索</option>
+          </select>
         </div>
         <div class="form-group">
           <label>工作表名称 (Sheet Name):</label>
           <input type="text" id="sheetConfigTabName" class="form-input" placeholder="Sheet1 (默认填入 Sheet1)">
-          <small class="help-text">Google 表格底部的标签名称，默认为 Sheet1</small>
+          <small class="help-text">Google 表格底部的标签名称，默认为 Sheet1；若为空表会自动生成 11 列标准表头</small>
         </div>
         <div class="form-group flex-row-align">
           <label class="switch-label">

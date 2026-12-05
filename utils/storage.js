@@ -1,5 +1,5 @@
 /**
- * FB 智能私信大师 - 本地存储封装 (V5.0 纯私信单签页架构)
+ * FB & YT 私信留言助手 - 本地存储封装 (v1.8.0)
  */
 
 const DEFAULT_SETTINGS = {
@@ -247,7 +247,8 @@ const StorageUtil = {
   async getGoogleSheets() {
     return new Promise((resolve) => {
       chrome.storage.local.get(['googleSheets'], (res) => {
-        resolve(res.googleSheets || []);
+        const list = res.googleSheets || [];
+        resolve(list.map(s => ({ platform: 'all', ...s })));
       });
     });
   },
@@ -255,6 +256,70 @@ const StorageUtil = {
   async saveGoogleSheets(googleSheets) {
     return new Promise((resolve) => {
       chrome.storage.local.set({ googleSheets }, () => resolve(googleSheets));
+    });
+  },
+
+  /**
+   * 从 Google 表格链接或纯 ID 中提取 spreadsheetId
+   */
+  extractSpreadsheetId(input) {
+    if (!input || typeof input !== 'string') return '';
+    const trimmed = input.trim();
+    const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+    if (urlMatch) return urlMatch[1];
+    if (/^[a-zA-Z0-9-_]{20,}$/.test(trimmed)) return trimmed;
+    return '';
+  },
+
+  async getGoogleAuth() {
+    return new Promise((resolve) => {
+      chrome.storage.local.get(['googleAuth'], (res) => {
+        resolve(res.googleAuth || {
+          clientId: "",
+          clientSecret: "",
+          projectId: "",
+          clientType: "",
+          redirectUris: [],
+          accessToken: "",
+          refreshToken: "",
+          expiresAt: 0,
+          email: ""
+        });
+      });
+    });
+  },
+
+  async saveGoogleAuth(partialAuth) {
+    const current = await this.getGoogleAuth();
+    const updated = { ...current, ...partialAuth };
+    return new Promise((resolve) => {
+      chrome.storage.local.set({ googleAuth: updated }, () => resolve(updated));
+    });
+  },
+
+  async clearGoogleAuthTokens() {
+    return this.saveGoogleAuth({
+      accessToken: "",
+      refreshToken: "",
+      expiresAt: 0,
+      email: ""
+    });
+  },
+
+  async clearGoogleAuth() {
+    const empty = {
+      clientId: "",
+      clientSecret: "",
+      projectId: "",
+      clientType: "",
+      redirectUris: [],
+      accessToken: "",
+      refreshToken: "",
+      expiresAt: 0,
+      email: ""
+    };
+    return new Promise((resolve) => {
+      chrome.storage.local.set({ googleAuth: empty }, () => resolve(empty));
     });
   }
 };

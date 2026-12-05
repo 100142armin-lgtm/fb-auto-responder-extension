@@ -1,5 +1,5 @@
 /**
- * FB 智能贴文自动回复与私信大师 - Excel / CSV 导出会话工具
+ * FB & YT 私信留言助手 - Excel / CSV 导出工具
  */
 
 const ExcelExporter = {

@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "FB & YT 智能营销助手",
-  "short_name": "FB & YT Auto-Responder",
-  "version": "1.7.2",
-  "description": "全自动驻留 Facebook 评论管理工具 & YouTube Studio 评论后台，双平台集中监控、智能私信与公开回复，极致防封安全稳定。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvVXE0NYILyiauvuzHWIoBAm4roF8HSnBd69s1CrnMHIjwInS6i7RMyX1gAr7/wG2ukokz29nnYD1ZaMdZtx8h5i7wnWPBT78WxBdFWkicIw2n4LTN1NoSaAAXrg0qs6Xbvf5Utfm8/dbg/de6S50JKgePSqqlkreUKCvNZPry4m9vZVFJgXNVF+LE+htRsL2OMGQMKYyLv6lA+tih4uq3TPAJD8wkzVuJ7KwDdahlZZWkpizxe5ja6zQFXecrHOElOSuMkveQsAFCTBcRN5APRppa+m6hZDEDssrnAHaOYPVQ4NEMhlJqdy3TNp0w6yyqlyKPWC9A07ThgKo3VJP/wIDAQAB",
+  "name": "FB & YT 私信留言助手",
+  "short_name": "FB & YT 私信留言助手",
+  "version": "1.8.0",
+  "description": "面向 Facebook 评论管理工具与 YouTube Studio 的双平台集中式自动私信与公开回复助手，支持 Google 账号一键授权同步表格。",
   "icons": {
     "16": "assets/icon16.png",
     "48": "assets/icon48.png",
@@ -12,17 +13,20 @@
   "action": {
     "default_popup": "popup/popup.html",
     "default_icon": "assets/icon48.png",
-    "default_title": "FB & YT 智能营销助手 v1.7.2"
+    "default_title": "FB & YT 私信留言助手 v1.8.0"
   },
   "permissions": [
     "storage",
     "tabs",
-    "notifications"
+    "notifications",
+    "identity"
   ],
   "host_permissions": [
     "https://*.facebook.com/*",
     "https://studio.youtube.com/*",
-    "https://script.google.com/*"
+    "https://oauth2.googleapis.com/*",
+    "https://sheets.googleapis.com/*",
+    "https://www.googleapis.com/*"
   ],
   "background": {
     "service_worker": "background/service_worker.js"
